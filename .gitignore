@@ -1,0 +1,33 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Dependencies & Builds
+node_modules/
+dist/
+build/
+.vite/
+server.js
+coverage/
+ci-reports/
+playwright-report/
+test-results/
+.aistudio/
+
+# Python / Django Track 2
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.sqlite3
+*.sqlite
+*.db
+supabase/.temp/
+
+# Audit & Temporary Logs (never commit CI / paste logs)
+Paste_*
+*.log
+.DS_Store
+Thumbs.db
