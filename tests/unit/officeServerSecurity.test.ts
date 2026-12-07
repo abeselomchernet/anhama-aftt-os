@@ -13,6 +13,7 @@ import {
 
 let baseUrl = '';
 let srv: http.Server;
+let mainStore: { close: () => void } | undefined;
 let tmpDbDir = '';
 
 async function startTestServer() {
@@ -23,7 +24,8 @@ async function startTestServer() {
   delete process.env.TELEBIRR_PUBLIC_KEY_PEM;
 
   const { createTrainingServerApp } = await import('../../server');
-  const { app } = await createTrainingServerApp({ attachVite: false });
+  const { app, store } = await createTrainingServerApp({ attachVite: false });
+  mainStore = store;
 
   await new Promise<void>((resolve) => {
     srv = http.createServer(app);
@@ -40,16 +42,17 @@ async function startTestServer() {
 describe('Express Training Server Security, Loopback Default & Fail-Closed Webhooks (#9, #10)', () => {
   beforeAll(async () => {
     await startTestServer();
-  });
+  }, 30_000);
 
   afterAll(async () => {
     if (srv) {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
+    mainStore?.close();
     if (tmpDbDir && fs.existsSync(tmpDbDir)) {
       fs.rmSync(tmpDbDir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it('defaults bind host to 127.0.0.1 unless explicitly overridden with OFFICE_ENABLE_LAN, container env, or --host', () => {
     expect(resolveBindHost([], {})).toBe('127.0.0.1');
@@ -268,6 +271,8 @@ describe('Express Training Server Security, Loopback Default & Fail-Closed Webho
     const harnessTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'adprms-e2e-rl-'));
     let prodSrv: http.Server | undefined;
     let harnessSrv: http.Server | undefined;
+    let prodStore: { close: () => void } | undefined;
+    let harnessStore: { close: () => void } | undefined;
 
     try {
       const { createTrainingServerApp } = await import('../../server');
@@ -282,10 +287,12 @@ describe('Express Training Server Security, Loopback Default & Fail-Closed Webho
       process.env.ADPRMS_E2E_HARNESS = '1';
       process.env.ADPRMS_E2E_AUTH_RATE_LIMIT_MAX = '120';
 
-      const { app: prodApp } = await createTrainingServerApp({
+      const createdProd = await createTrainingServerApp({
         attachVite: false,
         dbPath: path.join(prodTmpDir, 'prod.sqlite'),
       });
+      prodStore = createdProd.store;
+      const prodApp = createdProd.app;
       const prodUrl = await new Promise<string>((resolve) => {
         prodSrv = http.createServer(prodApp);
         prodSrv.listen(0, '127.0.0.1', () => {
@@ -314,11 +321,13 @@ describe('Express Training Server Security, Loopback Default & Fail-Closed Webho
         ADPRMS_E2E_HARNESS: '1',
         ADPRMS_E2E_AUTH_RATE_LIMIT_MAX: '14',
       });
-      const { app: harnessApp } = await createTrainingServerApp({
+      const createdHarness = await createTrainingServerApp({
         attachVite: false,
         dbPath: path.join(harnessTmpDir, 'e2e.sqlite'),
         authRateLimitMax: harnessLimit,
       });
+      harnessStore = createdHarness.store;
+      const harnessApp = createdHarness.app;
       const harnessUrl = await new Promise<string>((resolve) => {
         harnessSrv = http.createServer(harnessApp);
         harnessSrv.listen(0, '127.0.0.1', () => {
@@ -348,6 +357,8 @@ describe('Express Training Server Security, Loopback Default & Fail-Closed Webho
       if (harnessSrv) {
         await new Promise<void>((resolve) => harnessSrv!.close(() => resolve()));
       }
+      prodStore?.close();
+      harnessStore?.close();
       if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = prevNodeEnv;
       if (prevHarness === undefined) delete process.env.ADPRMS_E2E_HARNESS;

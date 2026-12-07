@@ -258,11 +258,11 @@ describe('AD-PRMS Application Integration Flows', () => {
     fireEvent.click(screen.getByRole('button', { name: /Sign In to Training Session/i }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Reports' }));
-    expect(await screen.findByRole('button', { name: /Download PDF/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Download PDF/i }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Download Excel \(\.xlsx\)/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Export Options/i }));
-    expect(await screen.findByRole('button', { name: /CSV \(\.csv\)/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /CSV \(\.csv\)/i }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByLabelText(/Layout:/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Include owner & demo header/i)).toBeInTheDocument();
 
@@ -403,9 +403,9 @@ describe('AD-PRMS Application Integration Flows', () => {
     fireEvent.click(await screen.findByRole('button', { name: /5900 · Depreciation/i }));
 
     expect(
-      await screen.findByText(/Monthly straight-line depreciation charge — buildings & equipment \(5900\)/i)
+      await screen.findByText(/Monthly straight-line depreciation charge — buildings & equipment \(5900\)/i, {}, { timeout: 5000 })
     ).toBeInTheDocument();
-  }, 15_000);
+  }, 30_000);
 
   it('allows tenants on the Pay tab to request a manual payment reminder email or notification for missed deadlines', async () => {
     render(<App />);

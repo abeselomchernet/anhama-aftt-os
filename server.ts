@@ -115,6 +115,9 @@ export async function createTrainingServerApp(options?: {
     allowNonLoopbackForTests?: boolean;
   };
 }) {
+  const runtimeProduction = process.env.NODE_ENV === 'production';
+  const authRateLimitMax = resolveAuthRateLimitMax(options?.authRateLimitMax, runtimeProduction);
+
   const store = new OfficeSqliteStore(
     options?.dataDir || path.resolve(import.meta.dirname, '.data'),
     options?.dbPath ?? process.env.OFFICE_DB_PATH
@@ -126,9 +129,6 @@ export async function createTrainingServerApp(options?: {
 
   const app = express();
   app.set('trust proxy', 1);
-
-  const runtimeProduction = process.env.NODE_ENV === 'production';
-  const authRateLimitMax = resolveAuthRateLimitMax(options?.authRateLimitMax, runtimeProduction);
 
   const authRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -1099,6 +1099,11 @@ export async function createTrainingServerApp(options?: {
     if (!res.headersSent) {
       res.status(status).json({ error: true, msg: safeMsg });
     }
+  });
+
+  server.on('close', () => {
+    wss.close();
+    store.close();
   });
 
   return { app, server, store, wss };

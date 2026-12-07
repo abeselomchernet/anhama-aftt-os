@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
@@ -346,7 +346,8 @@ export function createMcpHttpApp(
   const mcpRateLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: 60,
-    keyGenerator: (req: McpAuthedRequest) => req.verifiedIdentity?.supabaseUid || req.ip || 'anonymous',
+    keyGenerator: (req: McpAuthedRequest) =>
+      req.verifiedIdentity?.supabaseUid || ipKeyGenerator(req.ip || '127.0.0.1'),
     standardHeaders: true,
     legacyHeaders: false,
     message: {

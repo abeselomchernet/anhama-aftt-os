@@ -7,15 +7,24 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { OfficeSqliteStore } from '../../server/officeStore';
 
 const tempDirs: string[] = [];
+const openStores: OfficeSqliteStore[] = [];
+
+function trackStore(store: OfficeSqliteStore): OfficeSqliteStore {
+  openStores.push(store);
+  return store;
+}
 
 function createTempStore(): { store: OfficeSqliteStore; dbPath: string; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adprms-sqlite-test-'));
   tempDirs.push(dir);
   const dbPath = path.join(dir, 'office-test.db');
-  return { store: new OfficeSqliteStore(dir, dbPath), dbPath, dir };
+  return { store: trackStore(new OfficeSqliteStore(dir, dbPath)), dbPath, dir };
 }
 
 afterEach(() => {
+  while (openStores.length > 0) {
+    openStores.pop()?.close();
+  }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir && fs.existsSync(dir)) {
@@ -34,7 +43,7 @@ describe('OfficeSqliteStore (Zero-Key Office Persistence)', () => {
     expect(first.revision).toBe(1);
 
     // Reopen a brand new store instance pointing to the same SQLite file
-    const reopened = new OfficeSqliteStore(dir, dbPath);
+    const reopened = trackStore(new OfficeSqliteStore(dir, dbPath));
     const loaded = reopened.getWorkspaceState();
     expect(loaded.initialized).toBe(true);
     expect(loaded.revision).toBe(1);
@@ -56,7 +65,7 @@ describe('OfficeSqliteStore (Zero-Key Office Persistence)', () => {
     const key1 = store.getVapidPublicKey();
     expect(key1.length).toBeGreaterThan(40);
 
-    const reopened = new OfficeSqliteStore(dir, dbPath);
+    const reopened = trackStore(new OfficeSqliteStore(dir, dbPath));
     expect(reopened.getVapidPublicKey()).toBe(key1);
   });
 

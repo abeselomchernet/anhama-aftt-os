@@ -214,6 +214,7 @@ describe('AD-PRMS MCP Phase 1 Integration & Acceptance Suite (AT-01..AT-26 Offli
   afterAll(async () => {
     if (mcpServer) await new Promise<void>((resolve) => mcpServer.close(() => resolve()));
     if (expressServer) await new Promise<void>((resolve) => expressServer.close(() => resolve()));
+    store?.close();
     if (tmpDir && fs.existsSync(tmpDir)) {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

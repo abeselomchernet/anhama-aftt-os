@@ -20,7 +20,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
+  workers: 1,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: 'http://127.0.0.1:4173',
@@ -51,7 +51,14 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `NODE_ENV=production PORT=4173 ADPRMS_E2E_HARNESS=1 ADPRMS_E2E_AUTH_RATE_LIMIT_MAX=120 OFFICE_DB_PATH=${JSON.stringify(playwrightDbPath)} npx tsx tests/e2e/playwright-webserver.ts`,
+    command: 'npx tsx tests/e2e/playwright-webserver.ts',
+    env: {
+      NODE_ENV: 'production',
+      PORT: '4173',
+      ADPRMS_E2E_HARNESS: '1',
+      ADPRMS_E2E_AUTH_RATE_LIMIT_MAX: '120',
+      OFFICE_DB_PATH: playwrightDbPath,
+    },
     url: 'http://127.0.0.1:4173/api/health',
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,

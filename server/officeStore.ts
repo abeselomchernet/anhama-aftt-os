@@ -148,6 +148,7 @@ export class OfficeSqliteStore {
   private readonly vapidPublicKey: string;
   private readonly vapidPrivateKey: string;
   private readonly vapidSubject: string;
+  private closed = false;
 
   constructor(dataDir: string, dbPathOverride?: string) {
     const resolvedDataDir = path.resolve(dataDir);
@@ -450,6 +451,16 @@ export class OfficeSqliteStore {
 
   getDatabase(): DatabaseSync {
     return this.db;
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      this.db.close();
+    } catch {
+      // Ignore already-closed handles during concurrent teardown
+    }
   }
 
   ensureSyntheticSeedInitialized(

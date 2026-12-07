@@ -80,4 +80,35 @@ describe('exportDownload utilities (PDF, Excel .xlsx, CSV)', () => {
     const fn = sanitizeExportFilename('Owner Income Statement (Synthetic)', 'Test Owner Alpha', 'xlsx');
     expect(fn).toMatch(/^owner-income-statement-synthetic-test-owner-alpha-\d{4}-\d{2}-\d{2}\.xlsx$/);
   });
+
+  it('neutralizes CSV formula injection payloads (=, +, -, @, tab, CR and padded formulas) while preserving negative numbers', () => {
+    const maliciousRows = [
+      ['=CMD("calc.exe")', '+1+1', '-SUM(A1:A2)', '@SUM(1+1)*cmd', 'Normal'],
+      ['\t=HYPERLINK("http://evil.invalid")', '\r=1+1', '   =2+2', '-1250.50', 'OK'],
+    ];
+    const csv = buildCsvContent({
+      title: '=Formula Title',
+      ownerName: '@EvilOwner',
+      columns: ['=Col1', '+Col2', '-Col3', '@Col4', 'Safe'],
+      rows: maliciousRows,
+      includeMetadataHeader: true,
+    });
+
+    expect(csv).not.toContain(',=CMD');
+    expect(csv).not.toContain(',+1+1');
+    expect(csv).not.toContain(',-SUM');
+    expect(csv).not.toContain(',@SUM');
+    expect(csv).not.toContain(',@EvilOwner');
+    expect(csv).toContain("'=CMD");
+    expect(csv).toContain("'+1+1");
+    expect(csv).toContain("'-SUM(A1:A2)");
+    expect(csv).toContain("'@SUM(1+1)*cmd");
+    expect(csv).toContain("'\t=HYPERLINK");
+    expect(csv).toContain("'\r=1+1");
+    expect(csv).toContain("'   =2+2");
+    expect(csv).toContain("'=Formula Title");
+    expect(csv).toContain("'@EvilOwner");
+    // Clean signed numeric literal stays numeric rather than corrupted
+    expect(csv).toContain(',-1250.50,');
+  });
 });

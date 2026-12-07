@@ -1,4 +1,4 @@
-import { sanitizeHtml } from './sanitize';
+import { escapeCsvCell, sanitizeHtml } from '../security/sanitizeExport';
 
 export type ExportFileFormat = 'PDF' | 'Excel' | 'CSV';
 export type PdfOrientation = 'portrait' | 'landscape';
@@ -171,14 +171,6 @@ export function sanitizeExportFilename(title: string, ownerName: string, ext: 'p
 }
 
 export function buildCsvContent(doc: ExportDocumentInput): string {
-  const escapeCsvCell = (raw: string) => {
-    const str = String(raw ?? '');
-    if (/[",\r\n]/.test(str)) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
-
   const lines: string[] = [];
   const generatedAt = doc.generatedAt || new Date().toISOString().slice(0, 19).replace('T', ' ');
 
