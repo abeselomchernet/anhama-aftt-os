@@ -1,148 +1,204 @@
-import { createInitialAfttSeedState, DATA_MODE, SEED_VERSION } from '../data/anhamaSyntheticSeed';
-import { assertMoneyValid } from '../domain/money';
+import { createInitialAfttSeedState } from '../data/anhamaSyntheticSeed';
 import type { AfttWorkspaceState } from '../types';
-import type { AfttPersistencePort, LoadedAfttPersistenceResult, StorageLike } from './types';
+import { validateAfttWorkspaceState } from './stateValidation';
+import {
+  EPHEMERAL_STORAGE_DISCLOSURE,
+  type AfttPersistencePort,
+  type AfttPersistenceStatus,
+  type LoadedAfttPersistenceResult,
+  type PersistenceFailureReason,
+  type StorageLike,
+} from './types';
 
 export const AFTT_STORAGE_KEY = 'aftt_os_track1_synthetic_state_v1';
+const STORAGE_PROBE_KEY = '__aftt_os_storage_probe__';
+export { validateAfttWorkspaceState };
 
-const FORBIDDEN_AGRI_EXPORT_CLASSES = new Set([
-  'TRACTOR',
-  'COMBINE_HARVESTER',
-  'AGRI_IMPLEMENT',
-]);
+export interface BrowserStorageDetection {
+  readonly available: boolean;
+  readonly storage: StorageLike | null;
+  readonly reason: PersistenceFailureReason;
+  readonly diagnosticDetail?: string;
+}
 
-const FORBIDDEN_AGRI_EXPORT_TOP_KEYS = [
-  'agriSeasonalPlans',
-  'agriExportLots',
-  'exportTraceRecords',
-  'exportTradeFinancePacks',
-];
-
-function createMemoryStorageFallback(): StorageLike {
-  const store = new Map<string, string>();
+function buildStatus(
+  mode: AfttPersistenceStatus['mode'],
+  reason: PersistenceFailureReason,
+  diagnosticDetail?: string
+): AfttPersistenceStatus {
+  const isPersistent = mode === 'LOCAL_STORAGE_PERSISTENT';
   return {
-    getItem: (key) => store.get(key) ?? null,
-    setItem: (key, value) => {
-      store.set(key, value);
-    },
-    removeItem: (key) => {
-      store.delete(key);
-    },
+    mode,
+    isPersistent,
+    reason,
+    disclosureText: isPersistent ? null : EPHEMERAL_STORAGE_DISCLOSURE,
+    diagnosticDetail,
   };
 }
 
-export function resolveDefaultBrowserStorage(): StorageLike {
+/**
+ * Explicitly probes whether browser localStorage is accessible and writable.
+ * Returns structured diagnostics instead of silently swallowing availability failures.
+ */
+export function detectBrowserLocalStorage(): BrowserStorageDetection {
   try {
-    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
-      return globalThis.localStorage;
+    if (typeof globalThis === 'undefined' || !('localStorage' in globalThis)) {
+      return {
+        available: false,
+        storage: null,
+        reason: 'STORAGE_UNAVAILABLE',
+        diagnosticDetail: 'globalThis.localStorage is undefined in this environment.',
+      };
     }
-  } catch {
-    // Fall through to in-memory storage when storage access is denied (e.g. strict sandbox)
+    const candidate = globalThis.localStorage;
+    if (!candidate) {
+      return {
+        available: false,
+        storage: null,
+        reason: 'STORAGE_UNAVAILABLE',
+        diagnosticDetail: 'localStorage object is null or disabled.',
+      };
+    }
+    candidate.setItem(STORAGE_PROBE_KEY, '1');
+    const echoed = candidate.getItem(STORAGE_PROBE_KEY);
+    candidate.removeItem(STORAGE_PROBE_KEY);
+    if (echoed !== '1') {
+      return {
+        available: false,
+        storage: null,
+        reason: 'STORAGE_UNAVAILABLE',
+        diagnosticDetail: 'localStorage probe did not persist expected value.',
+      };
+    }
+    return {
+      available: true,
+      storage: candidate,
+      reason: 'NONE',
+    };
+  } catch (err) {
+    return {
+      available: false,
+      storage: null,
+      reason: 'STORAGE_UNAVAILABLE',
+      diagnosticDetail: err instanceof Error ? err.message : 'localStorage access threw an exception.',
+    };
   }
-  return createMemoryStorageFallback();
 }
 
 function cloneState(state: AfttWorkspaceState): AfttWorkspaceState {
   return JSON.parse(JSON.stringify(state)) as AfttWorkspaceState;
 }
 
-/**
- * Validates persisted synthetic state integrity:
- * - Track 1 schema & DATA_MODE=SYNTHETIC_DEMO banner enforcement
- * - Bounded safe-integer Money validation on every persisted financial record
- * - 6-unit fleet & explicit 5-unit collateral pack check
- * - Strict exclusion of deferred agricultural / export extensions
- */
-export function validateAfttWorkspaceState(candidate: unknown): string | null {
-  if (!candidate || typeof candidate !== 'object') {
-    return 'Persisted state is not a valid object.';
-  }
-  const s = candidate as Record<string, unknown>;
-  if (s.schemaVersion !== 1 || s.seedVersion !== SEED_VERSION || s.dataMode !== DATA_MODE) {
-    return 'Schema version, seed version, or DATA_MODE mismatch.';
-  }
-  if (typeof s.revision !== 'number' || !Number.isSafeInteger(s.revision) || s.revision < 1) {
-    return 'Invalid revision counter.';
-  }
-  for (const forbiddenKey of FORBIDDEN_AGRI_EXPORT_TOP_KEYS) {
-    if (forbiddenKey in s) {
-      return `Track 1 scope lock violation: forbidden key "${forbiddenKey}" present.`;
-    }
-  }
-  if (!Array.isArray(s.assets) || s.assets.length < 6) {
-    return 'Persisted fleet must retain at least the 6 core assets.';
-  }
-  if (!Array.isArray(s.collateralPackAssetIds) || s.collateralPackAssetIds.length !== 5) {
-    return 'Persisted collateralPackAssetIds must explicitly contain 5 asset IDs.';
-  }
-  const assetIds = new Set<string>();
-  try {
-    for (const asset of s.assets as Array<Record<string, unknown>>) {
-      if (typeof asset.id !== 'string' || typeof asset.assetClass !== 'string') {
-        return 'Malformed asset entry.';
-      }
-      if (FORBIDDEN_AGRI_EXPORT_CLASSES.has(asset.assetClass) || 'agriSpecs' in asset) {
-        return `Track 1 scope lock violation: forbidden agricultural asset "${asset.id}".`;
-      }
-      assertMoneyValid(asset.landedCostEtb, 'ETB', { allowNegative: false, label: `asset.${asset.id}.landedCostEtb` });
-      assetIds.add(asset.id);
-    }
-    for (const packId of s.collateralPackAssetIds as unknown[]) {
-      if (typeof packId !== 'string' || !assetIds.has(packId)) {
-        return `Collateral pack ID "${String(packId)}" missing from fleet assets.`;
-      }
-    }
-    for (const shipment of (s.shipments as Array<Record<string, unknown>>) ?? []) {
-      assertMoneyValid(shipment.fobUsd, 'USD', { allowNegative: false, label: `shipment.${String(shipment.id)}.fobUsd` });
-      assertMoneyValid(shipment.customsDutiesAndClearingEtb, 'ETB', { allowNegative: false });
-      assertMoneyValid(shipment.computedLandedCostEtb, 'ETB', { allowNegative: false });
-    }
-    for (const loan of (s.loanFacilities as Array<Record<string, unknown>>) ?? []) {
-      if (loan.lendingModel === 'DBE_AGRI_LEASE_LINE' || loan.lendingModel === 'VENDOR_INSTALLMENT_PILOT') {
-        return `Track 1 scope lock violation: forbidden lendingModel "${String(loan.lendingModel)}".`;
-      }
-      assertMoneyValid(loan.assetPriceEtb, 'ETB', { allowNegative: false });
-      assertMoneyValid(loan.commissioningAndAuxCostsEtb, 'ETB', { allowNegative: false });
-      assertMoneyValid(loan.downPaymentEtb, 'ETB', { allowNegative: false });
-      assertMoneyValid(loan.financedPrincipalEtb, 'ETB', { allowNegative: false });
-      assertMoneyValid(loan.monthlyInstallmentEtb, 'ETB', { allowNegative: false });
-    }
-    for (const contract of (s.contracts as Array<Record<string, unknown>>) ?? []) {
-      assertMoneyValid(contract.activeHourlyRateEtb, 'ETB', { allowNegative: false });
-      assertMoneyValid(contract.clientStandbyHourlyRateEtb, 'ETB', { allowNegative: false });
-      assertMoneyValid(contract.securityDepositEtb, 'ETB', { allowNegative: false });
-    }
-    for (const pay of (s.paymentSubmissions as Array<Record<string, unknown>>) ?? []) {
-      assertMoneyValid(pay.amountEtb, 'ETB', { allowNegative: false });
-    }
-    for (const rec of (s.reconLines as Array<Record<string, unknown>>) ?? []) {
-      assertMoneyValid(rec.recordedAmountEtb, 'ETB', { allowNegative: false });
-      assertMoneyValid(rec.bankStatementAmountEtb, 'ETB', { allowNegative: false });
-      assertMoneyValid(rec.varianceEtb, 'ETB', { allowNegative: true });
-    }
-    for (const led of (s.ledgerSummaries as Array<Record<string, unknown>>) ?? []) {
-      assertMoneyValid(led.totalDebitEtb, 'ETB', { allowNegative: false });
-      assertMoneyValid(led.totalCreditEtb, 'ETB', { allowNegative: false });
-    }
-  } catch (err) {
-    return err instanceof Error ? err.message : 'Monetary integrity validation failed.';
-  }
-
-  return null;
-}
-
 export function createLocalStoragePersistence(
-  storage: StorageLike = resolveDefaultBrowserStorage(),
+  storageOverride?: StorageLike | null,
   storageKey = AFTT_STORAGE_KEY
 ): AfttPersistencePort {
+  const memoryFallback = new Map<string, string>();
+
+  let backingStorage: StorageLike | null;
+  let currentStatus: AfttPersistenceStatus;
+
+  if (storageOverride === null) {
+    backingStorage = null;
+    currentStatus = buildStatus(
+      'EPHEMERAL_MEMORY_FALLBACK',
+      'STORAGE_UNAVAILABLE',
+      'No durable StorageLike provided; using explicit ephemeral memory fallback.'
+    );
+  } else if (storageOverride !== undefined) {
+    backingStorage = storageOverride;
+    currentStatus = buildStatus('LOCAL_STORAGE_PERSISTENT', 'NONE');
+  } else {
+    const detected = detectBrowserLocalStorage();
+    backingStorage = detected.available ? detected.storage : null;
+    currentStatus = detected.available
+      ? buildStatus('LOCAL_STORAGE_PERSISTENT', 'NONE')
+      : buildStatus('EPHEMERAL_MEMORY_FALLBACK', detected.reason, detected.diagnosticDetail);
+  }
+
+  const switchToFallback = (reason: PersistenceFailureReason, diagnosticDetail: string, serialized?: string) => {
+    currentStatus = buildStatus('EPHEMERAL_MEMORY_FALLBACK', reason, diagnosticDetail);
+    if (serialized !== undefined) {
+      memoryFallback.set(storageKey, serialized);
+    }
+  };
+
   return {
     storageKey,
+    getStatus(): AfttPersistenceStatus {
+      return currentStatus;
+    },
+
     loadState(): LoadedAfttPersistenceResult {
-      const raw = storage.getItem(storageKey);
+      if (!currentStatus.isPersistent || !backingStorage) {
+        const memRaw = memoryFallback.get(storageKey);
+        if (memRaw) {
+          try {
+            const parsed = JSON.parse(memRaw) as unknown;
+            if (!validateAfttWorkspaceState(parsed)) {
+              return {
+                state: parsed as AfttWorkspaceState,
+                source: 'storage',
+                recoveredFromInvalidState: false,
+                status: currentStatus,
+                warning: EPHEMERAL_STORAGE_DISCLOSURE,
+              };
+            }
+          } catch {
+            // Fall through to fresh seed if ephemeral entry was invalid
+          }
+        }
+        const fresh = cloneState(createInitialAfttSeedState());
+        memoryFallback.set(storageKey, JSON.stringify(fresh));
+        return {
+          state: fresh,
+          source: 'seed',
+          recoveredFromInvalidState: false,
+          status: currentStatus,
+          warning: EPHEMERAL_STORAGE_DISCLOSURE,
+        };
+      }
+
+      let raw: string | null;
+      try {
+        raw = backingStorage.getItem(storageKey);
+      } catch (err) {
+        const fresh = cloneState(createInitialAfttSeedState());
+        const serialized = JSON.stringify(fresh);
+        const msg = err instanceof Error ? err.message : 'Storage getItem threw an exception.';
+        switchToFallback('STORAGE_READ_FAILED', msg, serialized);
+        return {
+          state: fresh,
+          source: 'seed',
+          recoveredFromInvalidState: true,
+          status: currentStatus,
+          warning: `${EPHEMERAL_STORAGE_DISCLOSURE} (Read error: ${msg})`,
+        };
+      }
+
       if (!raw) {
         const fresh = cloneState(createInitialAfttSeedState());
-        storage.setItem(storageKey, JSON.stringify(fresh));
-        return { state: fresh, source: 'seed', recoveredFromInvalidState: false };
+        const serialized = JSON.stringify(fresh);
+        memoryFallback.set(storageKey, serialized);
+        try {
+          backingStorage.setItem(storageKey, serialized);
+          return {
+            state: fresh,
+            source: 'seed',
+            recoveredFromInvalidState: false,
+            status: currentStatus,
+          };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Storage setItem threw an exception.';
+          switchToFallback('STORAGE_WRITE_FAILED', msg, serialized);
+          return {
+            state: fresh,
+            source: 'seed',
+            recoveredFromInvalidState: false,
+            status: currentStatus,
+            warning: `${EPHEMERAL_STORAGE_DISCLOSURE} (Write error: ${msg})`,
+          };
+        }
       }
 
       try {
@@ -150,43 +206,114 @@ export function createLocalStoragePersistence(
         const validationError = validateAfttWorkspaceState(parsed);
         if (validationError) {
           const fresh = cloneState(createInitialAfttSeedState());
-          storage.setItem(storageKey, JSON.stringify(fresh));
-          return {
-            state: fresh,
-            source: 'seed',
-            recoveredFromInvalidState: true,
-            warning: `Recovered resettable seed after invalid persisted payload: ${validationError}`,
-          };
+          const serialized = JSON.stringify(fresh);
+          memoryFallback.set(storageKey, serialized);
+          try {
+            backingStorage.setItem(storageKey, serialized);
+            currentStatus = buildStatus('LOCAL_STORAGE_PERSISTENT', 'CORRUPT_PAYLOAD_RECOVERED', validationError);
+            return {
+              state: fresh,
+              source: 'seed',
+              recoveredFromInvalidState: true,
+              status: currentStatus,
+              warning: `Recovered resettable seed after invalid persisted payload: ${validationError}`,
+            };
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Storage setItem threw an exception.';
+            switchToFallback('STORAGE_WRITE_FAILED', msg, serialized);
+            return {
+              state: fresh,
+              source: 'seed',
+              recoveredFromInvalidState: true,
+              status: currentStatus,
+              warning: `${EPHEMERAL_STORAGE_DISCLOSURE} (Write error after payload recovery: ${msg})`,
+            };
+          }
         }
+
+        memoryFallback.set(storageKey, raw);
         return {
           state: parsed as AfttWorkspaceState,
           source: 'storage',
           recoveredFromInvalidState: false,
+          status: currentStatus,
         };
       } catch {
         const fresh = cloneState(createInitialAfttSeedState());
-        storage.setItem(storageKey, JSON.stringify(fresh));
-        return {
-          state: fresh,
-          source: 'seed',
-          recoveredFromInvalidState: true,
-          warning: 'Recovered resettable seed after malformed JSON payload in synthetic storage.',
-        };
+        const serialized = JSON.stringify(fresh);
+        memoryFallback.set(storageKey, serialized);
+        try {
+          backingStorage.setItem(storageKey, serialized);
+          return {
+            state: fresh,
+            source: 'seed',
+            recoveredFromInvalidState: true,
+            status: currentStatus,
+            warning: 'Recovered resettable seed after malformed JSON payload in synthetic storage.',
+          };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Storage setItem threw an exception.';
+          switchToFallback('STORAGE_WRITE_FAILED', msg, serialized);
+          return {
+            state: fresh,
+            source: 'seed',
+            recoveredFromInvalidState: true,
+            status: currentStatus,
+            warning: `${EPHEMERAL_STORAGE_DISCLOSURE} (Write error after JSON recovery: ${msg})`,
+          };
+        }
       }
     },
 
-    saveState(nextState: AfttWorkspaceState): void {
+    saveState(nextState: AfttWorkspaceState): AfttPersistenceStatus {
       const validationError = validateAfttWorkspaceState(nextState);
       if (validationError) {
         throw new Error(`Refusing to persist invalid AFTT workspace state: ${validationError}`);
       }
-      storage.setItem(storageKey, JSON.stringify(nextState));
+      const serialized = JSON.stringify(nextState);
+      memoryFallback.set(storageKey, serialized);
+
+      if (!currentStatus.isPersistent || !backingStorage) {
+        return currentStatus;
+      }
+
+      try {
+        backingStorage.setItem(storageKey, serialized);
+        currentStatus = buildStatus('LOCAL_STORAGE_PERSISTENT', 'NONE');
+        return currentStatus;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Storage setItem threw an exception.';
+        switchToFallback('STORAGE_WRITE_FAILED', msg, serialized);
+        return currentStatus;
+      }
     },
 
     resetState(): AfttWorkspaceState {
-      storage.removeItem(storageKey);
       const fresh = cloneState(createInitialAfttSeedState());
-      storage.setItem(storageKey, JSON.stringify(fresh));
+      const serialized = JSON.stringify(fresh);
+      memoryFallback.set(storageKey, serialized);
+
+      if (!backingStorage) {
+        return fresh;
+      }
+
+      if (!currentStatus.isPersistent) {
+        // Attempt non-fatal cleanup of stale entry if storage exists, while remaining explicitly ephemeral
+        try {
+          backingStorage.removeItem(storageKey);
+        } catch {
+          // Ignore storage cleanup errors when already operating in ephemeral fallback
+        }
+        return fresh;
+      }
+
+      try {
+        backingStorage.removeItem(storageKey);
+        backingStorage.setItem(storageKey, serialized);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Storage reset threw an exception.';
+        switchToFallback('STORAGE_WRITE_FAILED', msg, serialized);
+      }
       return fresh;
     },
   };

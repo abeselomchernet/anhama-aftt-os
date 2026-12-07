@@ -4,3 +4,4 @@ export * from './CorridorTradeStore';
 export * from './FinancingTelemetryStore';
 export * from './FinanceLedgerStore';
 export * from './AfttProviders';
+export * from './AfttPersistenceBanner';

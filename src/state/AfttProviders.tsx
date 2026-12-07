@@ -1,13 +1,16 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   createLocalStoragePersistence,
+  EPHEMERAL_STORAGE_DISCLOSURE,
   mockSyntheticAdapter,
   type AdapterMutationResult,
   type AfttDomainAdapter,
   type AfttPersistencePort,
+  type AfttPersistenceStatus,
   type IssueSparePartsInput,
 } from '../adapters';
 import { authorizePersonaAction, canPersonaAccessSurface } from '../security/afttRbac';
+import { assertTrack1PortalBoundary } from '../security/runtimeBoundary';
 import type { AfttWorkspaceState, PortalSurface } from '../types';
 import { AuthPersonaContext } from './AuthPersonaContext';
 import { CorridorTradeContext } from './CorridorTradeStore';
@@ -24,9 +27,11 @@ export interface AfttProvidersProps {
 export function AfttProviders({ persistence: persistenceProp, adapter: adapterProp, children }: AfttProvidersProps) {
   const persistence = useMemo(() => persistenceProp ?? createLocalStoragePersistence(), [persistenceProp]);
   const adapter = adapterProp ?? mockSyntheticAdapter;
+  const boundaryInfo = useMemo(() => assertTrack1PortalBoundary(adapter), [adapter]);
 
   const [bootMeta] = useState(() => persistence.loadState());
   const [state, setState] = useState<AfttWorkspaceState>(bootMeta.state);
+  const [persistenceStatus, setPersistenceStatus] = useState<AfttPersistenceStatus>(bootMeta.status);
   const [lastFeedback, setLastFeedback] = useState<string | null>(bootMeta.warning ?? null);
 
   const stateRef = useRef<AfttWorkspaceState>(state);
@@ -34,11 +39,18 @@ export function AfttProviders({ persistence: persistenceProp, adapter: adapterPr
 
   const commitState = useCallback(
     (nextState: AfttWorkspaceState, feedbackMessage?: string | null) => {
-      persistence.saveState(nextState);
+      const nextStatus = persistence.saveState(nextState);
+      setPersistenceStatus(nextStatus);
       stateRef.current = nextState;
       setState(nextState);
       if (feedbackMessage !== undefined) {
-        setLastFeedback(feedbackMessage);
+        if (!nextStatus.isPersistent && feedbackMessage !== null) {
+          setLastFeedback(`${feedbackMessage} (${EPHEMERAL_STORAGE_DISCLOSURE})`);
+        } else {
+          setLastFeedback(feedbackMessage);
+        }
+      } else if (!nextStatus.isPersistent) {
+        setLastFeedback(EPHEMERAL_STORAGE_DISCLOSURE);
       }
     },
     [persistence]
@@ -101,15 +113,22 @@ export function AfttProviders({ persistence: persistenceProp, adapter: adapterPr
 
   const resetDemoData = useCallback(() => {
     const fresh = persistence.resetState();
+    const nextStatus = persistence.getStatus();
+    setPersistenceStatus(nextStatus);
     stateRef.current = fresh;
     setState(fresh);
-    setLastFeedback('Synthetic demo workspace reset to baseline v3.3 seed.');
+    setLastFeedback(
+      nextStatus.isPersistent
+        ? 'Synthetic demo workspace reset in browser localStorage to baseline v3.3 seed.'
+        : `Synthetic demo workspace reset in memory only. ${EPHEMERAL_STORAGE_DISCLOSURE}`
+    );
   }, [persistence]);
 
   const authValue = useMemo(
     () => ({
       dataMode: state.dataMode,
-      personaSwitcherBanner: 'DEMO ROLE SWITCHER — NOT AUTHENTICATION' as const,
+      personaSwitcherBanner: boundaryInfo.personaSwitcherNotice,
+      clientControlNotice: boundaryInfo.clientControlNotice,
       personas: state.personas,
       activePersona,
       activePortal: state.activePortal,
@@ -118,6 +137,8 @@ export function AfttProviders({ persistence: persistenceProp, adapter: adapterPr
       lastUpdatedIso: state.lastUpdatedIso,
       persistenceSource: bootMeta.source,
       recoveredFromInvalidState: bootMeta.recoveredFromInvalidState,
+      persistenceStatus,
+      temporaryStorageDisclosure: persistenceStatus.disclosureText,
       lastFeedback,
       switchPersona,
       setActivePortal,
@@ -129,6 +150,8 @@ export function AfttProviders({ persistence: persistenceProp, adapter: adapterPr
     }),
     [
       state.dataMode,
+      boundaryInfo.personaSwitcherNotice,
+      boundaryInfo.clientControlNotice,
       state.personas,
       activePersona,
       state.activePortal,
@@ -137,6 +160,7 @@ export function AfttProviders({ persistence: persistenceProp, adapter: adapterPr
       state.lastUpdatedIso,
       bootMeta.source,
       bootMeta.recoveredFromInvalidState,
+      persistenceStatus,
       lastFeedback,
       switchPersona,
       setActivePortal,

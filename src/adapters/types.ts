@@ -20,17 +20,39 @@ export interface StorageLike {
   removeItem(key: string): void;
 }
 
+export type PersistenceDurabilityMode = 'LOCAL_STORAGE_PERSISTENT' | 'EPHEMERAL_MEMORY_FALLBACK';
+
+export type PersistenceFailureReason =
+  | 'NONE'
+  | 'STORAGE_UNAVAILABLE'
+  | 'STORAGE_READ_FAILED'
+  | 'STORAGE_WRITE_FAILED'
+  | 'CORRUPT_PAYLOAD_RECOVERED';
+
+export const EPHEMERAL_STORAGE_DISCLOSURE =
+  'DEMO DATA IS TEMPORARY — CHANGES WILL NOT SURVIVE RELOAD.' as const;
+
+export interface AfttPersistenceStatus {
+  readonly mode: PersistenceDurabilityMode;
+  readonly isPersistent: boolean;
+  readonly reason: PersistenceFailureReason;
+  readonly disclosureText: string | null;
+  readonly diagnosticDetail?: string;
+}
+
 export interface LoadedAfttPersistenceResult {
   readonly state: AfttWorkspaceState;
   readonly source: 'storage' | 'seed';
   readonly recoveredFromInvalidState: boolean;
+  readonly status: AfttPersistenceStatus;
   readonly warning?: string;
 }
 
 export interface AfttPersistencePort {
   readonly storageKey: string;
+  getStatus(): AfttPersistenceStatus;
   loadState(): LoadedAfttPersistenceResult;
-  saveState(nextState: AfttWorkspaceState): void;
+  saveState(nextState: AfttWorkspaceState): AfttPersistenceStatus;
   resetState(): AfttWorkspaceState;
 }
 
